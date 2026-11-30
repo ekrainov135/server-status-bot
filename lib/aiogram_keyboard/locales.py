@@ -1,3 +1,6 @@
+"""UI string tables: one YAML file per language plus a shared `common` file."""
+
+from collections.abc import Iterable
 from pathlib import Path
 
 import yaml
@@ -27,4 +30,20 @@ def merge_with_concat(
             else locale[key]
         )
         for key in common.keys() | locale.keys()
+    }
+
+
+def load_locales(
+    strings_dir: str | Path,
+    langs: Iterable[str],
+    common: str = 'common.yaml',
+) -> dict[str, dict[str, str]]:
+    """`{lang: strings}` from `<strings_dir>/<lang>.yaml`, each merged with
+    `<strings_dir>/<common>` (absent: no shared strings)."""
+
+    strings_dir = Path(strings_dir)
+    common_path = strings_dir / common
+    shared = load_yaml(common_path) if common_path.exists() else {}
+    return {
+        lang: merge_with_concat(shared, load_yaml(strings_dir / f'{lang}.yaml')) for lang in langs
     }

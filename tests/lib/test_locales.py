@@ -1,4 +1,4 @@
-"""Unit tests for `app.utils`.
+"""Unit tests for `lib.aiogram_keyboard.locales`.
 
 `merge_with_concat` is a pure function (no I/O, no mocking needed) that
 merges the shared `common.yaml` locale strings with a language-specific
@@ -7,7 +7,7 @@ button label and header in the bot, so a regression here silently breaks
 the whole UI text layer.
 """
 
-from app.utils import merge_with_concat
+from lib.aiogram_keyboard.locales import load_locales, merge_with_concat
 
 
 class TestMergeWithConcat:
@@ -48,3 +48,20 @@ class TestMergeWithConcat:
 
         assert common == {'a': 'A', 'shared': 'C'}
         assert locale == {'b': 'B', 'shared': 'L'}
+
+
+class TestLoadLocales:
+    def test_each_language_is_merged_with_common(self, tmp_path):
+        (tmp_path / 'common.yaml').write_text("ok: '✅'\n")
+        (tmp_path / 'ru.yaml').write_text("ok: 'Да'\n")
+        (tmp_path / 'en.yaml').write_text("ok: 'Yes'\n")
+
+        assert load_locales(tmp_path, ['ru', 'en']) == {
+            'ru': {'ok': '✅ Да'},
+            'en': {'ok': '✅ Yes'},
+        }
+
+    def test_common_file_is_optional(self, tmp_path):
+        (tmp_path / 'ru.yaml').write_text("ok: 'Да'\n")
+
+        assert load_locales(tmp_path, ['ru']) == {'ru': {'ok': 'Да'}}

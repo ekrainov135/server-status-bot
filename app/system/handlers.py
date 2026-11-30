@@ -5,8 +5,8 @@ one of two ways, depending on where it's referenced from config:
 
 - As a command (`value: name` in a widget config): called as
   `callable(**kwargs)`, where `kwargs` includes `system=<SystemManager>`.
-- As a screen header (`callable: name` in header.yaml.j2): called
-  positionally as `callable(strings, dialog)`.
+- As a screen header (`callable: name` in header.yaml.j2): called as
+  `callable(strings, dialog, **deps)` (see `lib.aiogram_keyboard.Header`).
 
 `host_info` is the only handler currently used as a header; it accepts
 `*args, **kwargs` to satisfy both call conventions.

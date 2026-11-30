@@ -37,7 +37,7 @@ jobs:
     needs: lint
     env:
       BOT_TOKEN: 'ci-placeholder-token'
-      ADMINS: '0'
+      ALLOWED_CHATS: '0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
