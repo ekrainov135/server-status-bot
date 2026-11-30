@@ -95,9 +95,11 @@ async def get_disk_temps() -> list[tuple[str, str]]:
 # ─── CPU load ─────────────────────────────────────────────────────────────────
 
 
-def get_cpu_load() -> str:
+async def get_cpu_load(interval: float = 0.5) -> str:
+    """CPU load sampled over `interval` seconds, in a worker thread: psutil
+    sleeps for the whole interval and would block the event loop."""
     try:
-        per_cpu = psutil.cpu_percent(interval=0.5, percpu=True)
+        per_cpu = await asyncio.to_thread(psutil.cpu_percent, interval, True)
         if not per_cpu:
             return UNKNOWN_VALUE
         avg = sum(per_cpu) / len(per_cpu)
@@ -135,7 +137,7 @@ async def get_hardware_status(config: dict) -> str:
 
     lines = [
         'Temp: ' + ' '.join(temp_parts),
-        'CPU: ' + get_cpu_load(),
+        'CPU: ' + await get_cpu_load(),
         get_memory(),
     ]
     return '\n'.join(lines)

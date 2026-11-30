@@ -1,4 +1,4 @@
-"""Tests for `app.bot.app_registry.AppRegistry`.
+"""Tests for `lib.aiogram_keyboard.registry.AppRegistry`.
 
 This is the most complex piece of the application: it renders Jinja2
 templates into YAML on every call, dynamically instantiates widget classes
@@ -6,9 +6,10 @@ by dotted path, and wires the result into `lib.aiogram_keyboard` objects.
 Rather than depending on this project's real `data/bot/configs/*.yaml.j2`
 (which would make these tests brittle to unrelated content changes), each
 test builds a minimal, self-contained config on disk via `tmp_path` and
-exercises the registry against it -- using the project's *real* `Transition`
-and `SwitchLocale` widgets so the tests also double as integration coverage
-for how those widgets behave once wired through the registry.
+exercises the registry against it -- using the engine's *real* `Transition`
+widget so the tests also double as integration coverage for how it behaves
+once wired through the registry. Application widgets are not used: the
+engine must work without `app/*` (see `tests/lib/toy_widgets.py`).
 """
 
 import textwrap
@@ -16,8 +17,8 @@ from copy import deepcopy
 
 import pytest
 
-from app.bot.app_registry import AppRegistry
 from lib.aiogram_keyboard.models import Dialog, KeyboardCD, KeyboardContext
+from lib.aiogram_keyboard.registry import AppRegistry, StaleCallbackError
 
 LOCALES = {
     'ru': {
@@ -57,7 +58,7 @@ BASIC_NAV = """\
 
 BASIC_WIDGETS = """\
     widget__go_second:
-      class: app.bot.widgets.Transition
+      class: lib.aiogram_keyboard.widgets.Transition
       value: second
       label_key: go_second
 """
@@ -143,17 +144,17 @@ class TestAppRegistryDispatch:
         )
 
     async def test_dispatch_forwards_extra_kwargs_to_the_widget_handler(self, tmp_path):
-        """Uses `CommandExecWidget` to verify that `**kwargs` passed to
-        `dispatch()` (e.g. `system=<SystemManager>`) actually reaches the
-        widget's `on_<action>` handler, since `Transition` alone doesn't
-        exercise that code path (it ignores `**kwargs`).
+        """Uses a toy widget to verify that `**deps` passed to `dispatch()`
+        (e.g. `system=<SystemManager>`) actually reach the widget's
+        `on_<action>` handler, since `Transition` alone doesn't exercise
+        that code path (it ignores them).
         """
         nav, text, widgets = _write_toy_configs(
             tmp_path,
             nav_yaml='main:\n  - [widget__ping]\n',
             widgets_yaml=(
                 'widget__ping:\n'
-                '  class: app.bot.widgets.CommandExecWidget\n'
+                '  class: tests.lib.toy_widgets.EchoWidget\n'
                 '  value: uptime\n'
                 '  label_key: main\n'
             ),
@@ -169,17 +170,13 @@ class TestAppRegistryDispatch:
         ctx = deepcopy(basic_ctx)
         await registry.render(ctx)
 
-        class FakeSystemManager:
-            async def get_exec_result(self, callable_name, **kwargs):
-                return f'ran:{callable_name}'
-
         result = await registry.dispatch(
             KeyboardCD(widget_id=0, button_id=0),
             ctx,
-            system=FakeSystemManager(),
+            system='the-system',
         )
 
-        assert result == 'ran:uptime'
+        assert result == 'uptime:the-system'
 
 
 class TestAppRegistryDynamicNavigation:
@@ -203,7 +200,7 @@ class TestAppRegistryDynamicNavigation:
             widgets_yaml=(
                 '{% for service in services %}\n'
                 'widget__svc_{{ service }}:\n'
-                '  class: app.bot.widgets.Transition\n'
+                '  class: lib.aiogram_keyboard.widgets.Transition\n'
                 '  value: main\n'
                 '  label_key: main\n'
                 '{% endfor %}\n'
@@ -249,7 +246,10 @@ class TestInstantiateCellValidation:
 
     def test_succeeds_with_only_raw_widgets(self, basic_registry):
         raw_widgets = {
-            'widget__go_second': {'class': 'app.bot.widgets.Transition', 'value': 'second'}
+            'widget__go_second': {
+                'class': 'lib.aiogram_keyboard.widgets.Transition',
+                'value': 'second',
+            }
         }
 
         widget = basic_registry._instantiate_cell('widget__go_second', raw_widgets=raw_widgets)
@@ -257,26 +257,169 @@ class TestInstantiateCellValidation:
         assert widget._value == 'second'
 
 
-def test_real_config_is_valid():
-    """Regression test for the real project config files.
+class TestHeaders:
+    async def test_async_header_callable_gets_strings_dialog_and_deps(self, tmp_path):
+        nav, text, widgets = _write_toy_configs(
+            tmp_path,
+            nav_yaml='main:\n  - [main]\n',
+            widgets_yaml='{}\n',
+            text_yaml='main:\n  callable: live\n',
+        )
+        seen = {}
 
-    Unlike `test_app_registry.py`, which intentionally uses toy configs to stay
-    robust against unrelated content changes, this test targets the actual
-    `data/bot/configs/*.yaml.j2` files on purpose: its whole point is to catch
-    typos in widget classes, label keys, or screen names before they reach
-    production.
-    """
+        async def live(strings, dialog, **deps):
+            seen.update(deps)
+            return f'{strings["main"]} / {deps["source"].value}'
 
-    from app.settings import CONF_DIR, LOCALES
+        class Source:
+            value = 42
 
-    app = AppRegistry(
-        nav_config=CONF_DIR / 'nav.yaml.j2',
-        header_config=CONF_DIR / 'header.yaml.j2',
-        widgets_config=CONF_DIR / 'widgets.yaml.j2',
-        locales=LOCALES,
-        vars_hook=lambda ctx: {},  # not used by validate() directly
-    )
+        registry = AppRegistry(
+            nav_config=nav,
+            header_config=text,
+            widgets_config=widgets,
+            locales=LOCALES,
+            vars_hook=lambda ctx: {'lang': 'en'},
+            header_handlers={'live': live},
+        )
+        source = Source()
 
-    # Representative vars: default language plus a sample service list,
-    # since the real list depends on what's installed on the host.
-    app.validate({'lang': 'ru', 'services': ['ufw', 'fail2ban', 'ssh', 'sftp']})
+        frame = await registry.render(deepcopy(basic_ctx), source=source)
+
+        assert frame.text == 'Back / 42'
+        assert seen == {'source': source}
+
+    async def test_sync_header_callable_still_works(self, tmp_path):
+        nav, text, widgets = _write_toy_configs(
+            tmp_path, 'main:\n  - [main]\n', '{}\n', 'main:\n  callable: plain\n'
+        )
+        registry = AppRegistry(
+            nav_config=nav,
+            header_config=text,
+            widgets_config=widgets,
+            locales=LOCALES,
+            vars_hook=lambda ctx: {'lang': 'en'},
+            header_handlers={'plain': lambda strings, dialog, **deps: 'static'},
+        )
+
+        assert (await registry.render(deepcopy(basic_ctx))).text == 'static'
+
+    def test_validate_reports_an_unknown_header_callable(self, tmp_path):
+        nav, text, widgets = _write_toy_configs(
+            tmp_path, 'main:\n  - [main]\n', '{}\n', 'main:\n  callable: missing\n'
+        )
+        registry = AppRegistry(
+            nav_config=nav,
+            header_config=text,
+            widgets_config=widgets,
+            locales=LOCALES,
+            vars_hook=lambda ctx: {'lang': 'en'},
+        )
+
+        with pytest.raises(RuntimeError, match='missing'):
+            registry.validate({'lang': 'en'})
+
+    def test_validate_requires_the_root_screen(self, basic_registry):
+        basic_registry.root_screen = 'nowhere'
+
+        with pytest.raises(RuntimeError, match='nowhere'):
+            basic_registry.validate({'lang': 'ru'})
+
+
+class TestDepsReachWidgets:
+    async def test_build_specs_gets_render_deps(self, tmp_path):
+        nav, text, widgets = _write_toy_configs(
+            tmp_path,
+            'main:\n  - [widget__label]\n',
+            'widget__label:\n  class: tests.lib.toy_widgets.DepsLabelWidget\n',
+            'main:\n  text: main_header\n',
+        )
+        registry = AppRegistry(
+            nav_config=nav,
+            header_config=text,
+            widgets_config=widgets,
+            locales=LOCALES,
+            vars_hook=lambda ctx: {'lang': 'ru'},
+        )
+
+        frame = await registry.render(deepcopy(basic_ctx), label='from-deps')
+
+        assert frame.markup.inline_keyboard[0][0].text == 'from-deps'
+
+
+COUNTER_NAV = """\
+    main:
+      - [widget__counter]
+      - [widget__go_second]
+    second:
+      - [widget__counter]
+      - [main]
+"""
+
+COUNTER_WIDGETS = """\
+    widget__counter:
+      class: tests.lib.toy_widgets.CounterWidget
+    widget__go_second:
+      class: lib.aiogram_keyboard.widgets.Transition
+      value: second
+      label_key: go_second
+"""
+
+
+class TestWidgetStatePerScreen:
+    """Widget ids are positions on a screen; the state of widget 0 on one
+    screen must not show up as the state of widget 0 on another."""
+
+    @pytest.fixture
+    def registry(self, tmp_path):
+        nav, text, widgets = _write_toy_configs(tmp_path, COUNTER_NAV, COUNTER_WIDGETS, BASIC_TEXT)
+        return AppRegistry(
+            nav_config=nav,
+            header_config=text,
+            widgets_config=widgets,
+            locales=LOCALES,
+            vars_hook=lambda ctx: {'lang': 'ru'},
+        )
+
+    async def test_state_is_dropped_when_the_screen_changes(self, registry):
+        ctx = deepcopy(basic_ctx)
+        await registry.render(ctx)
+        await registry.dispatch(KeyboardCD(widget_id=0, button_id=0), ctx)
+        assert (await registry.render(ctx)).markup.inline_keyboard[0][0].text == 'n=1'
+
+        await registry.dispatch(KeyboardCD(widget_id=1, button_id=0), ctx)  # -> second
+        frame = await registry.render(ctx)
+
+        assert frame.markup.inline_keyboard[0][0].text == 'n=0'
+
+    async def test_state_is_kept_while_on_the_same_screen(self, registry):
+        ctx = deepcopy(basic_ctx)
+        await registry.render(ctx)
+        for _ in range(2):
+            await registry.dispatch(KeyboardCD(widget_id=0, button_id=0), ctx)
+            await registry.render(ctx)
+
+        assert (await registry.render(ctx)).markup.inline_keyboard[0][0].text == 'n=2'
+
+
+class TestStaleDispatch:
+    async def test_press_before_any_render_is_stale(self, basic_registry):
+        with pytest.raises(StaleCallbackError):
+            await basic_registry.dispatch(KeyboardCD(widget_id=0, button_id=0), deepcopy(basic_ctx))
+
+    async def test_unknown_widget_or_button_is_stale(self, basic_registry):
+        ctx = deepcopy(basic_ctx)
+        await basic_registry.render(ctx)
+
+        with pytest.raises(StaleCallbackError):
+            await basic_registry.dispatch(KeyboardCD(widget_id=5, button_id=0), ctx)
+        with pytest.raises(StaleCallbackError):
+            await basic_registry.dispatch(KeyboardCD(widget_id=0, button_id=9), ctx)
+
+    async def test_press_rendered_on_another_screen_is_stale(self, basic_registry):
+        ctx = deepcopy(basic_ctx)
+        await basic_registry.render(ctx)
+        ctx.dialog.data['breadcrumbs'] = ['second']  # screen changed, not re-rendered yet
+
+        with pytest.raises(StaleCallbackError):
+            await basic_registry.dispatch(KeyboardCD(widget_id=0, button_id=0), ctx)

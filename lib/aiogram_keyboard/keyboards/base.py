@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from typing import Any
 
 from ..components.header import EMPTY_TEXT, Header
 from ..components.widget import Widget
@@ -19,5 +20,6 @@ class BaseKeyboard(ABC):
         self,
         context: KeyboardContext,
         strings: dict[str, str],
+        **deps: Any,
     ) -> KeyboardFrame:
         pass

@@ -21,7 +21,8 @@ can be reused as-is in other projects.
 
 - Obtaining basic server information
 - Russian / English interface, switchable per chat
-- Admin-only access via a Telegram user ID allowlist
+- Access limited to an allowlist of Telegram chats (a private chat with an
+  admin, or a group of admins)
 - Screens, buttons, and navigation defined declaratively in config files,
   not in Python code
 
@@ -34,8 +35,8 @@ can be reused as-is in other projects.
 - A Telegram bot token
 - Optional: `smartmontools` (`smartctl`) for disk temperature reporting —
   degrades gracefully if absent
-- Dependencies (see `pyproject.toml`): `aiogram`, `psutil`, `pydantic`,
-  `PyYAML`, `Jinja2`, `python-dotenv`
+- Dependencies (see `pyproject.toml`): `aiogram`, `aiohttp`, `psutil`,
+  `pydantic`, `PyYAML`, `Jinja2`, `python-dotenv`
 
 ## Installation
 
@@ -60,11 +61,15 @@ Configuration is split between environment variables and YAML files.
 
 ```
 BOT_TOKEN=<telegram bot token>
-ADMINS=<comma-separated Telegram user IDs>
+ALLOWED_CHATS=<comma-separated Telegram chat IDs>
 ```
 
-Only users listed in `ADMINS` can use the bot; everyone else is silently
-ignored.
+The bot answers only in the chats listed in `ALLOWED_CHATS`; updates from
+any other chat are silently ignored. In a private chat the chat ID is the
+user's ID; in a group (negative ID) every member can use the menu, and
+they all share one menu message. `ADMINS` is still read as a deprecated
+fallback for `ALLOWED_CHATS`. Settings are read when the bot starts
+(`app.settings.load_settings`), never on import.
 
 **`app/settings.py`** — `SERVICE_LIST` defines which system services are
 offered for management. At startup, only the ones actually present on the
@@ -94,18 +99,20 @@ The bot uses long polling; no webhook or public endpoint is required.
 
 ```
 app/
-  bot/            Telegram-specific logic: handlers, widgets, access
-                  middleware, and the config-driven screen registry
+  bot/            This bot's own widgets (commands, service control)
   system/         Monitoring and service management, independent of
                   Telegram/aiogram
   settings.py     Environment and locale loading
 lib/
-  aiogram_keyboard/  Reusable navigation/widget/dialog engine, no
-                     dependency on app/*
+  aiogram_keyboard/  Reusable menu engine, no dependency on app/*:
+                     registry.py (config-driven screens), handlers.py and
+                     routers.py (/start, button presses), widgets.py
+                     (Transition, SwitchLocale), middleware.py (chat
+                     allowlist), runner.py (long polling), locales.py
 data/
   bot/configs/    Jinja2/YAML screen and widget declarations
   bot/strings/    Locale string tables
-tests/            Unit tests, mirroring the app/lib layout
+tests/            Tests: lib/ for the engine, bot/ and system/ for the app
 run.py            Entry point
 ```
 
@@ -119,6 +126,14 @@ run.py            Entry point
   `_build_specs`; pressing a button with action `foo` calls `on_foo` on the
   widget. New interactive behavior is added by defining a widget subclass
   and its `on_<action>` methods — this is the main extension point.
+- **Headers.** A screen header is a string key (`text: <key>`) or a named
+  callable (`callable: <name>`), looked up in the `header_handlers` given to
+  `AppRegistry`. Header callables may be plain or `async`; they are called
+  as `fn(strings, dialog, **deps)`.
+- **Dependencies.** Application objects (here `system=<SystemManager>`)
+  are bound once in `make_router(app, deps={...})` and reach every header,
+  every widget's `_build_specs` and every `on_<action>` handler as
+  keyword arguments. The engine never looks inside them.
 - **Registries for commands and metrics.** `SYSTEM_HANDLERS` and the
   metrics `REGISTRY` map string names (referenced from config) to Python
   functions via a `@register` decorator, so new commands or monitoring
@@ -127,9 +142,20 @@ run.py            Entry point
   dialog state, keyboard rendering, and widget dispatch as a standalone
   engine; `app/*` supplies the domain-specific widgets, config, and system
   calls. This boundary is what makes the engine reusable in other bots.
+- **One menu message per chat.** `/start` sends it (and deletes the
+  previous one); every press edits it in place, and only when what it shows
+  changed. Every press is answered, so the client never keeps spinning;
+  `show_alert` results are cut to Telegram's 200-character limit.
 - **Dialog state** is stored via aiogram's FSM (`MemoryStorage` by
-  default) and is only used to track navigation breadcrumbs and per-widget
-  data — no business data is persisted.
+  default, one state per chat) and is only used to track navigation
+  breadcrumbs and per-widget data — no business data is persisted. Widget
+  state lives only while its screen is shown. Nothing is lost for good when
+  the state is: a press on an old or orphaned menu (e.g. after a restart)
+  turns that message back into the main screen.
+- **Standalone or embedded.** `LongPollingController.run()` owns the
+  process signals; `run(stop_event)` runs inside a host application's event
+  loop, stops when the event is set, and retries a failed start instead of
+  raising.
 
 ## Limitations
 

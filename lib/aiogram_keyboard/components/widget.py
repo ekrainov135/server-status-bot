@@ -30,6 +30,7 @@ class Widget(ABC):
         strings: dict[str, str],
         widget_ctx: WidgetCtx,
         dialog_ctx: Dialog,
+        **deps: Any,
     ) -> list[list[ButtonSpec]]:
         pass
 
@@ -39,8 +40,12 @@ class Widget(ABC):
         strings: dict[str, str],
         widget_ctx: WidgetCtx,
         dialog_ctx: Dialog,
+        **deps: Any,
     ) -> list[list[InlineKeyboardButton]]:
-        specs = await self._build_specs(strings, widget_ctx, dialog_ctx)
+        """Build the widget's buttons. `deps` are the application
+        dependencies passed to `AppRegistry.render` (e.g. a service
+        client the widget reads its state from)."""
+        specs = await self._build_specs(strings, widget_ctx, dialog_ctx, **deps)
         rows: list[list[InlineKeyboardButton]] = []
 
         for spec_row in specs:
@@ -75,7 +80,7 @@ class Widget(ABC):
     ) -> Any:
         handler = getattr(self, f'on_{action}', None)
         if handler is None:
-            raise AttributeError()
+            raise AttributeError(f'{type(self).__name__} has no handler for action {action!r}')
         return await handler(button_id, widget_ctx, dialog_ctx, **kwargs)
 
 
@@ -96,6 +101,7 @@ class Button(Widget):
         strings: dict[str, str],
         widget_ctx: WidgetCtx,
         dialog_ctx: Dialog,
+        **deps: Any,
     ) -> list[list[ButtonSpec]]:
         return [
             [
