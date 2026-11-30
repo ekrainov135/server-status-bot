@@ -23,10 +23,22 @@ widget__check_hardware:
   name: hardware
   show_alert: True
 
+# Settings -> confirmation screen; the command runs only from there.
 widget__reboot:
-  class: app.bot.widgets.CommandExecWidget
+  class: lib.aiogram_keyboard.widgets.Transition
   label_key: reboot
+  value: reboot_confirm
+
+widget__reboot_yes:
+  class: app.bot.widgets.CommandExecWidget
+  label_key: reboot_yes
   value: reboot
+  navigate_to: settings
+
+widget__reboot_cancel:
+  class: lib.aiogram_keyboard.widgets.Transition
+  label_key: cancel
+  value: settings
 
 {% for service in services %}
 widget__{{ service }}:

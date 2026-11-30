@@ -6,6 +6,16 @@ from .components.widget import Button
 from .models import Dialog, WidgetCtx
 
 
+def navigate(dialog_ctx: Dialog, screen: str) -> None:
+    """Go to `screen` the way a browser goes back: if it is already in the
+    breadcrumb trail, drop everything after it; otherwise push it."""
+    breadcrumbs: list[str] = dialog_ctx.data.setdefault('breadcrumbs', [])
+    if screen in breadcrumbs:
+        dialog_ctx.data['breadcrumbs'] = breadcrumbs[: breadcrumbs.index(screen) + 1]
+    else:
+        breadcrumbs.append(screen)
+
+
 class Transition(Button):
     """Navigates to another screen, mimicking browser-style back
     navigation.
@@ -22,11 +32,7 @@ class Transition(Button):
         dialog_ctx: Dialog,
         **kwargs: Any,
     ) -> None:
-        breadcrumbs: list[str] = dialog_ctx.data.setdefault('breadcrumbs', [])
-        if self._value in breadcrumbs:
-            dialog_ctx.data['breadcrumbs'] = breadcrumbs[: breadcrumbs.index(self._value) + 1]
-        else:
-            breadcrumbs.append(self._value)
+        navigate(dialog_ctx, self._value)
 
 
 class SwitchLocale(Button):

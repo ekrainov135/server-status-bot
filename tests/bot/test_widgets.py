@@ -7,6 +7,8 @@ definition site, per the standard "patch where it's looked up" rule.
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from app.bot.widgets import CommandExecWidget, ServiceManager
 from lib.aiogram_keyboard.models import Dialog, WidgetCtx
 
@@ -137,3 +139,35 @@ class TestServiceManagerActions:
 
         assert result is None
         system_manager.service.assert_not_called()
+
+
+class TestCommandExecWidgetNavigateTo:
+    async def test_goes_to_the_screen_after_the_command(self):
+        widget = CommandExecWidget(value='reboot', navigate_to='settings')
+        system_manager = AsyncMock()
+        dialog = Dialog(data={'breadcrumbs': ['main', 'settings', 'reboot_confirm']})
+
+        await widget.on_push(0, WidgetCtx(), dialog, system=system_manager)
+
+        assert dialog.data['breadcrumbs'] == ['main', 'settings']
+        args, kwargs = system_manager.get_exec_result.call_args
+        assert args == ('reboot',) and 'navigate_to' not in kwargs
+
+    async def test_stays_when_the_command_fails(self):
+        widget = CommandExecWidget(value='reboot', navigate_to='settings')
+        system_manager = AsyncMock()
+        system_manager.get_exec_result.side_effect = RuntimeError('no permission')
+        dialog = Dialog(data={'breadcrumbs': ['main', 'settings', 'reboot_confirm']})
+
+        with pytest.raises(RuntimeError):
+            await widget.on_push(0, WidgetCtx(), dialog, system=system_manager)
+
+        assert dialog.data['breadcrumbs'] == ['main', 'settings', 'reboot_confirm']
+
+    async def test_without_navigate_to_the_screen_does_not_change(self):
+        widget = CommandExecWidget(value='uptime')
+        dialog = Dialog(data={'breadcrumbs': ['main', 'status']})
+
+        await widget.on_push(0, WidgetCtx(), dialog, system=AsyncMock())
+
+        assert dialog.data['breadcrumbs'] == ['main', 'status']

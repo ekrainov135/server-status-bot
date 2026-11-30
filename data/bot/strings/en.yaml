@@ -7,5 +7,8 @@ check_uptime: 'Uptime'
 check_network: 'Network'
 check_hardware: 'Hardware'
 reboot: 'Reboot'
+reboot_confirm: 'Reboot the server? Every service will stop, and the bot is unavailable until the boot completes.'
+reboot_yes: 'Yes, reboot'
+cancel: 'Cancel'
 
 ru: 'Russian'

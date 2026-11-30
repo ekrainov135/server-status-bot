@@ -21,6 +21,7 @@ can be reused as-is in other projects.
 
 - Obtaining basic server information
 - Russian / English interface, switchable per chat
+- Server reboot behind a confirmation screen
 - Access limited to an allowlist of Telegram chats (a private chat with an
   admin, or a group of admins)
 - Screens, buttons, and navigation defined declaratively in config files,
