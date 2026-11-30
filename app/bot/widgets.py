@@ -6,20 +6,31 @@ from typing import Any, cast
 from app.system import SystemManager, is_active
 from lib.aiogram_keyboard.components.widget import Button, ButtonSpec, Widget
 from lib.aiogram_keyboard.models import Dialog, WidgetCtx
+from lib.aiogram_keyboard.widgets import navigate
 
 
 class CommandExecWidget(Button):
     """Button that runs a registered system command on push.
+
+    `navigate_to`: a screen to go to once the command has run (e.g. back
+    from a confirmation screen); nothing changes when the command raises.
 
     Note: any constructor kwargs not consumed here (including
     `label_key`/`value`) are stored and forwarded as-is to the target
     handler's call, so handlers must accept `**kwargs`.
     """
 
-    def __init__(self, *args: Any, show_alert: bool = False, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *args: Any,
+        show_alert: bool = False,
+        navigate_to: str | None = None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(*args, **kwargs)
         self._kwargs = kwargs
         self.show_alert = show_alert
+        self.navigate_to = navigate_to
 
     async def on_push(
         self,
@@ -32,6 +43,8 @@ class CommandExecWidget(Button):
         result = await system_manager.get_exec_result(self._value, **self._kwargs)
         if self.show_alert:
             dialog_ctx.data['show_alert'] = True
+        if self.navigate_to is not None:
+            navigate(dialog_ctx, self.navigate_to)
         return result
 
 

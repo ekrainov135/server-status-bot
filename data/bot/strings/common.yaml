@@ -4,6 +4,9 @@ services: '🛠'
 settings: '⚙️'
 
 reboot: '❗'
+reboot_confirm: '❗'
+reboot_yes: '❗'
+cancel: '✖️'
 
 ru: '🌐'
 en: '🌐'
